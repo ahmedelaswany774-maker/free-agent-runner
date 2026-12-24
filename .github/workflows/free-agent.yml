@@ -1,0 +1,75 @@
+name: free-agent
+
+# Runs the free coding agent (Cline CLI on Google's free-tier Gemini API) on a task,
+# in a disposable CI checkout. Nothing touches a live working copy.
+#
+# Setup: add a repository secret GEMINI_API_KEY (free AI Studio key, no card).
+# Free tier is tight (20 requests/day on 3.x Flash), so keep tasks small.
+#
+# Trigger: Actions tab -> "Run workflow" -> paste a task.
+# The agent's diff is uploaded as the "agent-diff" artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Task for the agent"
+        required: true
+        type: string
+      model:
+        description: "Gemini model id"
+        required: false
+        default: gemini-2.5-flash
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  run-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install the agent
+        run: npm install -g cline
+
+      - name: Configure the free provider
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "GEMINI_API_KEY secret is missing" >&2
+            exit 2
+          fi
+          cline auth --provider gemini --apikey "$GEMINI_API_KEY" --modelid "$MODEL"
+
+      - name: Run the task
+        env:
+          CLINE_TRUST_WORKSPACE: "1"
+          # Passed through the environment, never interpolated into the script,
+          # so a task containing quotes or $(...) cannot become shell code.
+          TASK: ${{ inputs.task }}
+        run: |
+          printf 'task: %s\n' "$TASK"
+          cline --yolo -c "$GITHUB_WORKSPACE" "$TASK"
+
+      - name: Show what changed
+        run: |
+          git status --porcelain
+          git --no-pager diff --stat
+          git --no-pager diff > agent-diff.patch || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-diff
+          path: agent-diff.patch
+          if-no-files-found: warn
