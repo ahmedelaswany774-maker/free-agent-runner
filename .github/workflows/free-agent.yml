@@ -7,7 +7,7 @@ name: free-agent
 # Free tier is tight (20 requests/day on 3.x Flash), so keep tasks small.
 #
 # Trigger: Actions tab -> "Run workflow" -> paste a task.
-# The agent's diff is uploaded as the "agent-diff" artifact.
+# The agent's diff is printed in the log and uploaded as the "agent-diff" artifact.
 
 on:
   workflow_dispatch:
@@ -64,9 +64,13 @@ jobs:
 
       - name: Show what changed
         run: |
+          # The agent may stage its own work, so compare against HEAD, not the index.
+          git add -A
           git status --porcelain
-          git --no-pager diff --stat
-          git --no-pager diff > agent-diff.patch || true
+          git --no-pager diff --cached --stat
+          git --no-pager diff --cached > agent-diff.patch || true
+          echo "----- diff (first 400 lines) -----"
+          head -400 agent-diff.patch || true
 
       - uses: actions/upload-artifact@v4
         with:
